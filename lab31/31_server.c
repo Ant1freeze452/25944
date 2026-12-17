@@ -57,7 +57,6 @@ int main(void)
         return EXIT_FAILURE;
     }
 
-    /* Signals are used only for stopping the server, not for I/O. */
     signal(SIGINT, stop);
     signal(SIGTERM, stop);
 
@@ -68,7 +67,6 @@ int main(void)
     fprintf(stderr, "Server listening: %s\n", addr.sun_path);
 
     for (;;) {
-        /* select changes its fd_set, so use a copy each time. */
         ready = all;
 
         fprintf(stderr, "[SYNC] select: waiting (%d clients)\n", clients);
@@ -108,7 +106,6 @@ int main(void)
             if (fd == server || !FD_ISSET(fd, &ready))
                 continue;
 
-            /* One read per ready client; never wait for its next message. */
             n = read(fd, buffer, sizeof buffer);
 
             if (n <= 0) {

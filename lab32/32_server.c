@@ -23,8 +23,6 @@ typedef struct {
 static client_t clients[MAX_CLIENTS];
 static int server, connect_signal, aio_signal;
 
-/* The signals are blocked and are received via sigwaitinfo().
-   SA_SIGINFO enables queued notifications with their values. */
 static void notification(int sig, siginfo_t *info, void *context)
 {
     (void)sig;
@@ -32,7 +30,6 @@ static void notification(int sig, siginfo_t *info, void *context)
     (void)context;
 }
 
-/* This thread only accepts connections. All data reads use AIO. */
 static void *accept_clients(void *arg)
 {
     int fd;
@@ -252,7 +249,6 @@ int main(void)
             disconnect(slot);
     }
 
-    /* Stopping the process also releases pending AIO requests. */
     unlink(addr.sun_path);
     for (slot = 0; slot < MAX_CLIENTS; ++slot)
         if (clients[slot].fd != -1)
