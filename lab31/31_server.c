@@ -12,6 +12,10 @@
 
 static struct sockaddr_un addr;
 
+/* Индивидуальные строковые буферы для каждого дескриптора */
+static char line_buf[FD_SETSIZE][1024];
+static size_t line_len[FD_SETSIZE];
+
 static void stop(int sig)
 {
     (void)sig;
@@ -25,11 +29,14 @@ int main(void)
     int status = EXIT_SUCCESS;
     fd_set all, ready;
     char buffer[1024];
+    char ch;
     ssize_t n, i;
 
     addr.sun_family = AF_UNIX;
     snprintf(addr.sun_path, sizeof addr.sun_path,
              "/tmp/task31-%lu.sock", (unsigned long)getuid());
+
+    unlink(addr.sun_path);
 
     server = socket(AF_UNIX, SOCK_STREAM, 0);
     if (server == -1) {
@@ -68,8 +75,6 @@ int main(void)
 
     for (;;) {
         ready = all;
-
-        fprintf(stderr, "[SYNC] select: waiting (%d clients)\n", clients);
         count = select(max_fd + 1, &ready, NULL, NULL, NULL);
 
         if (count == -1) {
@@ -79,9 +84,6 @@ int main(void)
             status = EXIT_FAILURE;
             break;
         }
-
-        fprintf(stderr, "[SYNC] select returned: %d ready descriptors\n",
-                count);
 
         if (FD_ISSET(server, &ready)) {
             client = accept(server, NULL, NULL);
@@ -94,11 +96,11 @@ int main(void)
                 close(client);
             } else {
                 FD_SET(client, &all);
+                line_len[client] = 0; /* Сбрасываем буфер нового клиента */
                 if (client > max_fd)
                     max_fd = client;
                 ++clients;
-                fprintf(stderr, "Connected: fd=%d (%d clients)\n",
-                        client, clients);
+                fprintf(stderr, "Connected: fd=%d (%d clients)\n", client, clients);
             }
         }
 
@@ -114,28 +116,39 @@ int main(void)
                 if (n == -1)
                     perror("read");
 
+                /* Если клиент закрылся, но в его буфере остался недопечатанный хвост без \n */
+                if (line_len[fd] > 0) {
+                    fwrite(line_buf[fd], 1, line_len[fd], stdout);
+                    fputc('\n', stdout);
+                    fflush(stdout);
+                    line_len[fd] = 0;
+                }
+
                 close(fd);
                 FD_CLR(fd, &all);
                 --clients;
-                fprintf(stderr, "Disconnected: fd=%d (%d clients)\n",
-                        fd, clients);
+                fprintf(stderr, "Disconnected: fd=%d (%d clients)\n", fd, clients);
                 continue;
             }
 
-            fprintf(stderr, "[SYNC] fd=%d: processing %ld bytes\n",
-                    fd, (long)n);
+            /* Собираем символы по строкам до '\n' */
+            for (i = 0; i < n; ++i) {
+                ch = (char)toupper((unsigned char)buffer[i]);
 
-            for (i = 0; i < n; ++i)
-                buffer[i] = (char)toupper((unsigned char)buffer[i]);
+                if (line_len[fd] < sizeof(line_buf[fd]) - 1) {
+                    line_buf[fd][line_len[fd]++] = ch;
+                }
 
-            if (fwrite(buffer, 1, (size_t)n, stdout) != (size_t)n ||
-                fflush(stdout) == EOF) {
-                perror("stdout");
-                status = EXIT_FAILURE;
-                goto cleanup;
+                if (ch == '\n' || line_len[fd] == sizeof(line_buf[fd]) - 1) {
+                    if (fwrite(line_buf[fd], 1, line_len[fd], stdout) != line_len[fd] ||
+                        fflush(stdout) == EOF) {
+                        perror("stdout");
+                        status = EXIT_FAILURE;
+                        goto cleanup;
+                    }
+                    line_len[fd] = 0;
+                }
             }
-
-            fprintf(stderr, "[SYNC] fd=%d: output complete\n", fd);
         }
 
         while (max_fd > server && !FD_ISSET(max_fd, &all))

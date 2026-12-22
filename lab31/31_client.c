@@ -5,14 +5,18 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <time.h>
 #include <errno.h>
 
 int main(void)
 {
     struct sockaddr_un addr = {0};
+    struct timespec pause = {0, 1000000L}; /* 1 мс для естественного чередования клиентов */
     int client, status = EXIT_SUCCESS;
     char buffer[1024];
-    ssize_t n, sent, offset;
+    ssize_t sent;
+    size_t len, offset;
 
     addr.sun_family = AF_UNIX;
     snprintf(addr.sun_path, sizeof addr.sun_path,
@@ -31,10 +35,14 @@ int main(void)
     }
 
     signal(SIGPIPE, SIG_IGN);
-    while ((n = read(STDIN_FILENO, buffer, sizeof buffer)) > 0) {
+
+    /* Читаем и отправляем строго по одной строке */
+    while (fgets(buffer, sizeof buffer, stdin) != NULL) {
+        len = strlen(buffer);
         offset = 0;
-        while (offset < n) {
-            sent = write(client, buffer + offset, (size_t)(n - offset));
+
+        while (offset < len) {
+            sent = write(client, buffer + offset, len - offset);
             if (sent == -1 && errno == EINTR)
                 continue;
             if (sent <= 0) {
@@ -42,12 +50,13 @@ int main(void)
                 close(client);
                 return EXIT_FAILURE;
             }
-            offset += sent;
+            offset += (size_t)sent;
         }
+        nanosleep(&pause, NULL);
     }
 
-    if (n == -1) {
-        perror("read");
+    if (ferror(stdin)) {
+        perror("fgets");
         status = EXIT_FAILURE;
     }
 
