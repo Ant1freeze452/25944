@@ -18,6 +18,8 @@ typedef struct {
     int fd;
     struct aiocb request;
     char buffer[1024];
+    char line_buf[1024]; /* Персональный буфер для сборки целой строки */
+    size_t line_len;     /* Текущая длина накопленной строки */
 } client_t;
 
 static client_t clients[MAX_CLIENTS];
@@ -83,6 +85,14 @@ static int start_read(int slot)
 
 static void disconnect(int slot)
 {
+    /* Допечатываем остаток буфера, если клиент закрылся без '\n' в конце */
+    if (clients[slot].line_len > 0) {
+        fwrite(clients[slot].line_buf, 1, clients[slot].line_len, stdout);
+        fputc('\n', stdout);
+        fflush(stdout);
+        clients[slot].line_len = 0;
+    }
+
     fprintf(stderr, "Disconnected: fd=%d\n", clients[slot].fd);
     close(clients[slot].fd);
     clients[slot].fd = -1;
@@ -96,10 +106,13 @@ int main(void)
     siginfo_t info;
     pthread_t accept_thread;
     int sig, fd, slot, error, status = EXIT_SUCCESS;
+    char ch;
     ssize_t n, i;
 
-    for (slot = 0; slot < MAX_CLIENTS; ++slot)
+    for (slot = 0; slot < MAX_CLIENTS; ++slot) {
         clients[slot].fd = -1;
+        clients[slot].line_len = 0;
+    }
 
     connect_signal = SIGRTMIN;
     aio_signal = SIGRTMIN + 1;
@@ -130,6 +143,8 @@ int main(void)
     addr.sun_family = AF_UNIX;
     snprintf(addr.sun_path, sizeof addr.sun_path,
              "/tmp/task32-%lu.sock", (unsigned long)getuid());
+
+    unlink(addr.sun_path);
 
     server = socket(AF_UNIX, SOCK_STREAM, 0);
     if (server == -1) {
@@ -195,6 +210,7 @@ int main(void)
             }
 
             clients[slot].fd = fd;
+            clients[slot].line_len = 0;
             fprintf(stderr, "Connected: fd=%d\n", fd);
             if (start_read(slot) == -1)
                 disconnect(slot);
@@ -234,21 +250,30 @@ int main(void)
             continue;
         }
 
-        for (i = 0; i < n; ++i)
-            clients[slot].buffer[i] =
-                (char)toupper((unsigned char)clients[slot].buffer[i]);
+        /* Собираем символы в строковый буфер клиента до '\n' */
+        for (i = 0; i < n; ++i) {
+            ch = (char)toupper((unsigned char)clients[slot].buffer[i]);
 
-        if (fwrite(clients[slot].buffer, 1, (size_t)n, stdout) != (size_t)n ||
-            fflush(stdout) == EOF) {
-            perror("stdout");
-            status = EXIT_FAILURE;
-            break;
+            if (clients[slot].line_len < sizeof(clients[slot].line_buf) - 1) {
+                clients[slot].line_buf[clients[slot].line_len++] = ch;
+            }
+
+            if (ch == '\n' || clients[slot].line_len == sizeof(clients[slot].line_buf) - 1) {
+                if (fwrite(clients[slot].line_buf, 1, clients[slot].line_len, stdout) != clients[slot].line_len ||
+                    fflush(stdout) == EOF) {
+                    perror("stdout");
+                    status = EXIT_FAILURE;
+                    goto cleanup;
+                }
+                clients[slot].line_len = 0;
+            }
         }
 
         if (start_read(slot) == -1)
             disconnect(slot);
     }
 
+cleanup:
     unlink(addr.sun_path);
     for (slot = 0; slot < MAX_CLIENTS; ++slot)
         if (clients[slot].fd != -1)
