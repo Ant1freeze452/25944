@@ -6,11 +6,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <errno.h>
 
 int main(void)
 {
     struct sockaddr_un addr = {0};
+    struct timespec pause = {0, 50000L};
     int client, status = EXIT_SUCCESS;
     char buffer[1024];
     ssize_t sent;
@@ -49,6 +51,7 @@ int main(void)
             }
             offset += (size_t)sent;
         }
+        nanosleep(&pause, NULL);
     }
 
     if (ferror(stdin)) {
